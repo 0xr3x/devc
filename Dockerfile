@@ -35,8 +35,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Install git-delta
 # renovate: datasource=github-releases depName=dandavison/delta
 ARG GIT_DELTA_VERSION=0.18.2
+ARG GIT_DELTA_SHA256_AMD64=1658c7b61825d411b50734f34016101309e4b6e7f5799944cf8e4ac542cebd7f
+ARG GIT_DELTA_SHA256_ARM64=937781aa7788e1510858743fff6c9a8b4a69fe0a22a7c8a69493e633227939a9
 RUN ARCH=$(dpkg --print-architecture) && \
+  case "${ARCH}" in \
+    amd64) GIT_DELTA_SHA256="${GIT_DELTA_SHA256_AMD64}" ;; \
+    arm64) GIT_DELTA_SHA256="${GIT_DELTA_SHA256_ARM64}" ;; \
+    *) echo "Unsupported architecture: ${ARCH}" && exit 1 ;; \
+  esac && \
   curl -fsSL "https://github.com/dandavison/delta/releases/download/${GIT_DELTA_VERSION}/git-delta_${GIT_DELTA_VERSION}_${ARCH}.deb" -o /tmp/git-delta.deb && \
+  echo "${GIT_DELTA_SHA256}  /tmp/git-delta.deb" | sha256sum -c - && \
   dpkg -i /tmp/git-delta.deb && \
   rm /tmp/git-delta.deb
 
@@ -46,13 +54,18 @@ COPY --from=uv /uv /usr/local/bin/uv
 # Install fzf from GitHub releases (newer than apt, includes built-in shell integration)
 # renovate: datasource=github-releases depName=junegunn/fzf
 ARG FZF_VERSION=0.70.0
+ARG FZF_SHA256_AMD64=8fd0e0b93bdf64ba90081ffb6658d77ea5a024c122b36852b1de30f9d2733754
+ARG FZF_SHA256_ARM64=90a07a13b61f56dd59ccfd0f0bf05070e9cec067713d313fa2607aab2dc0e422
 RUN ARCH=$(dpkg --print-architecture) && \
   case "${ARCH}" in \
-    amd64) FZF_ARCH="linux_amd64" ;; \
-    arm64) FZF_ARCH="linux_arm64" ;; \
+    amd64) FZF_ARCH="linux_amd64"; FZF_SHA256="${FZF_SHA256_AMD64}" ;; \
+    arm64) FZF_ARCH="linux_arm64"; FZF_SHA256="${FZF_SHA256_ARM64}" ;; \
     *) echo "Unsupported architecture: ${ARCH}" && exit 1 ;; \
   esac && \
-  curl -fsSL "https://github.com/junegunn/fzf/releases/download/v${FZF_VERSION}/fzf-${FZF_VERSION}-${FZF_ARCH}.tar.gz" | tar -xz -C /usr/local/bin
+  curl -fsSL "https://github.com/junegunn/fzf/releases/download/v${FZF_VERSION}/fzf-${FZF_VERSION}-${FZF_ARCH}.tar.gz" -o /tmp/fzf.tar.gz && \
+  echo "${FZF_SHA256}  /tmp/fzf.tar.gz" | sha256sum -c - && \
+  tar -xzf /tmp/fzf.tar.gz -C /usr/local/bin && \
+  rm /tmp/fzf.tar.gz
 
 # Create directories and set ownership (combined for fewer layers)
 RUN mkdir -p /commandhistory /workspace /home/vscode/.claude /opt && \
@@ -86,13 +99,28 @@ RUN uv python install 3.13 --default
 RUN uv tool install ast-grep-cli
 
 # Install fnm (Fast Node Manager) and Node
+# renovate: datasource=github-releases depName=Schniz/fnm
+ARG FNM_VERSION=1.39.0
+ARG FNM_SHA256_AMD64=7807664f39d39fc518da1c35ba0181e4b3267603c4b1dedeb4b5fc6ae440a224
+ARG FNM_SHA256_ARM64=4eaff58b2c5bf30d0934027572dd0b5bbb60d2a1af309230b53662d4b1d45599
 ARG NODE_VERSION=24
 ENV FNM_DIR="/home/vscode/.fnm"
-RUN curl -fsSL https://fnm.vercel.app/install | bash -s -- --install-dir "$FNM_DIR" --skip-shell && \
+RUN ARCH=$(dpkg --print-architecture) && \
+  case "${ARCH}" in \
+    amd64) FNM_ASSET="fnm-linux.zip"; FNM_SHA256="${FNM_SHA256_AMD64}" ;; \
+    arm64) FNM_ASSET="fnm-arm64.zip"; FNM_SHA256="${FNM_SHA256_ARM64}" ;; \
+    *) echo "Unsupported architecture: ${ARCH}" && exit 1 ;; \
+  esac && \
+  mkdir -p "$FNM_DIR" && \
+  curl -fsSL "https://github.com/Schniz/fnm/releases/download/v${FNM_VERSION}/${FNM_ASSET}" -o /tmp/fnm.zip && \
+  echo "${FNM_SHA256}  /tmp/fnm.zip" | sha256sum -c - && \
+  unzip -q /tmp/fnm.zip -d "$FNM_DIR" && \
+  chmod +x "$FNM_DIR/fnm" && \
+  rm /tmp/fnm.zip && \
   export PATH="$FNM_DIR:$PATH" && \
   eval "$(fnm env)" && \
-  fnm install ${NODE_VERSION} && \
-  fnm default ${NODE_VERSION}
+  fnm install "${NODE_VERSION}" && \
+  fnm default "${NODE_VERSION}"
 
 # fnm's shell hook is zsh-only, so without this node/npm are missing from bash/sh
 ENV PATH="$FNM_DIR/aliases/default/bin:$PATH"
@@ -100,9 +128,11 @@ ENV PATH="$FNM_DIR/aliases/default/bin:$PATH"
 # Install Oh My Zsh
 # renovate: datasource=github-releases depName=deluan/zsh-in-docker
 ARG ZSH_IN_DOCKER_VERSION=1.2.1
-RUN sh -c "$(curl -fsSL https://github.com/deluan/zsh-in-docker/releases/download/v${ZSH_IN_DOCKER_VERSION}/zsh-in-docker.sh)" -- \
-  -p git \
-  -x
+ARG ZSH_IN_DOCKER_SHA256=0cf15b6f9c63a8103eb33bad87dc4b43fed0e0ad5884dff90f943ee1e868796e
+RUN curl -fsSL "https://github.com/deluan/zsh-in-docker/releases/download/v${ZSH_IN_DOCKER_VERSION}/zsh-in-docker.sh" -o /tmp/zsh-in-docker.sh && \
+  echo "${ZSH_IN_DOCKER_SHA256}  /tmp/zsh-in-docker.sh" | sha256sum -c - && \
+  sh /tmp/zsh-in-docker.sh -p git -x && \
+  rm /tmp/zsh-in-docker.sh
 
 # Copy zsh configuration
 COPY --chown=vscode:vscode .zshrc /home/vscode/.zshrc.custom
